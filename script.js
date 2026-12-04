@@ -15,6 +15,70 @@
   var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   /* =========================================================
+     TELEGRAM
+     ========================================================= */
+  var TELEGRAM_BOT_TOKEN = '9220179659:AAGPnFcXYsnZAt-iTXYlbq_f8liJ7A5xao4';
+  var TELEGRAM_CHAT_ID = '850211956';
+  var TELEGRAM_API_URL = 'https://api.telegram.org/bot' + TELEGRAM_BOT_TOKEN + '/sendMessage';
+  var CALL_PHONE = '+7 (495) 999-49-02';
+  var TELEGRAM_ERROR = 'Не удалось отправить заявку. Пожалуйста, позвоните по номеру ' + CALL_PHONE + '.';
+
+  function sendTelegramMessage(text) {
+    return fetch(TELEGRAM_API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: TELEGRAM_CHAT_ID,
+        text: text,
+        disable_web_page_preview: true
+      })
+    }).then(function (response) {
+      return response.json().catch(function () { return {}; }).then(function (data) {
+        if (!response.ok || !data || data.ok !== true) {
+          throw new Error((data && data.description) || 'Telegram API error');
+        }
+        return data;
+      });
+    });
+  }
+
+  function setSubmitLoading(button) {
+    if (!button) return;
+    if (!button.getAttribute('data-original-text')) {
+      button.setAttribute('data-original-text', button.textContent);
+    }
+    button.disabled = true;
+    button.textContent = 'Отправка...';
+  }
+
+  function resetSubmitButton(button) {
+    if (!button) return;
+    button.disabled = false;
+    var text = button.getAttribute('data-original-text');
+    if (text) button.textContent = text;
+  }
+
+  function setFormError(form, message) {
+    if (!form) return;
+    var error = form.querySelector('[data-form-error]');
+    if (!error) {
+      error = document.createElement('p');
+      error.className = 'wizard__error';
+      error.setAttribute('data-form-error', '');
+      error.setAttribute('role', 'alert');
+      error.hidden = true;
+      form.appendChild(error);
+    }
+    if (message) {
+      error.textContent = message;
+      error.hidden = false;
+    } else {
+      error.textContent = '';
+      error.hidden = true;
+    }
+  }
+
+  /* =========================================================
      HEADER shadow on scroll
      ========================================================= */
   var header = $('#header');
@@ -319,6 +383,33 @@
   });
   materials.forEach(function (m) { m.addEventListener('change', function () { updateCalc(true); }); });
 
+  function calcMessage(name, phone) {
+    var s = readState();
+    var t = computeTotals(s);
+    var extras = [];
+    if (s.chandelier) extras.push('люстра с установкой');
+    if (s.pipes) extras.push('обход труб: ' + s.pipes + ' шт');
+    if (s.cornice) extras.push('карнизы / скрытая гардина');
+
+    var services = [];
+    if (s.demontage) services.push('демонтаж старого потолка');
+    if (s.trash) services.push('вынос мусора');
+    if (s.design) services.push('дизайн-проект освещения');
+
+    return [
+      'Новая заявка с калькулятора',
+      'Имя: ' + name,
+      'Телефон: ' + phone,
+      'Тип полотна: ' + s.material.name,
+      'Площадь: ' + s.area + ' м²',
+      'Количество углов: ' + s.corners,
+      'Светильники: ' + s.lights + ' шт',
+      'Доп. элементы: ' + (extras.length ? extras.join(', ') : 'нет'),
+      'Доп. услуги: ' + (services.length ? services.join(', ') : 'нет'),
+      'Ориентировочная сумма: ' + fmt.format(t.low) + ' – ' + fmt.format(t.high) + ' ₽'
+    ].join('\n');
+  }
+
   /* --- Wizard submit --- */
   if (calcForm) {
     calcForm.addEventListener('submit', function (e) {
@@ -337,12 +428,22 @@
 
       if (!ok) { setError('Проверьте имя и номер телефона.'); return; }
 
-      var success = wizard ? $('.wizard__success', wizard) : null;
-      calcForm.hidden = true;
-      if (success) {
-        success.hidden = false;
-        success.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
-      }
+      var submit = calcForm.querySelector('button[type="submit"]');
+      setError('');
+      setSubmitLoading(submit);
+      sendTelegramMessage(calcMessage(name ? name.value.trim() : '', phone ? phone.value.trim() : ''))
+        .then(function () {
+          var success = wizard ? $('.wizard__success', wizard) : null;
+          calcForm.hidden = true;
+          if (success) {
+            success.hidden = false;
+            success.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
+          }
+        })
+        .catch(function () {
+          setError(TELEGRAM_ERROR);
+          resetSubmitButton(submit);
+        });
     });
   }
 
@@ -390,7 +491,12 @@
       if (titleEl) titleEl.textContent = title || 'Заказать бесплатный замер';
       var form = $('.lead-form', modal);
       var success = $('.form-success', modal);
-      if (form) { form.hidden = false; form.reset(); }
+      if (form) {
+        form.hidden = false;
+        form.reset();
+        setFormError(form, '');
+        resetSubmitButton(form.querySelector('button[type="submit"]'));
+      }
       if (success) success.hidden = true;
     }
 
@@ -428,6 +534,24 @@
   /* =========================================================
      LEAD FORMS
      ========================================================= */
+  function leadFormTitle(form) {
+    var modal = form.closest ? form.closest('.modal') : null;
+    var scope = modal || form.parentElement;
+    var heading = scope ? scope.querySelector('h3') : null;
+    var title = heading ? heading.textContent.trim() : '';
+    return title || 'Заявка с сайта';
+  }
+
+  function leadMessage(form, name, phone, comment) {
+    return [
+      'Новая заявка с сайта',
+      'Форма: ' + leadFormTitle(form),
+      'Имя: ' + name,
+      'Телефон: ' + phone,
+      'Комментарий: ' + (comment || '—')
+    ].join('\n');
+  }
+
   $$('.lead-form').forEach(function (form) {
     form.addEventListener('submit', function (e) {
       e.preventDefault();
@@ -451,9 +575,25 @@
 
       if (!ok) return;
 
-      var success = form.parentElement ? form.parentElement.querySelector('.form-success') : null;
-      form.hidden = true;
-      if (success) success.hidden = false;
+      var comment = form.querySelector('input[name="comment"], textarea[name="comment"]');
+      var submit = form.querySelector('button[type="submit"]');
+      setFormError(form, '');
+      setSubmitLoading(submit);
+      sendTelegramMessage(leadMessage(
+        form,
+        name ? name.value.trim() : '',
+        phone ? phone.value.trim() : '',
+        comment ? comment.value.trim() : ''
+      ))
+        .then(function () {
+          var success = form.parentElement ? form.parentElement.querySelector('.form-success') : null;
+          form.hidden = true;
+          if (success) success.hidden = false;
+        })
+        .catch(function () {
+          setFormError(form, TELEGRAM_ERROR);
+          resetSubmitButton(submit);
+        });
     });
   });
 
